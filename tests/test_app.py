@@ -34,7 +34,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(app.selectbox(key="model_id").options, ["model-a", "model-b"])
 
             app.selectbox(key="model_id").select("model-b").run()
-            app.text_input(key="instruction").set_value("画前 30 分钟的核心温度")
+            app.text_area(key="instruction").set_value("画前 30 分钟的核心温度")
             app.button(key="parse").click().run()
             propose.assert_called_once_with(
                 "https://provider.example/v1", "test-credential", "model-b", "画前 30 分钟的核心温度", (0, 3600)
@@ -49,7 +49,7 @@ class AppTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual(propose.call_count, 1)
 
-            app.text_input(key="instruction").set_value("画表面温度").run()
+            app.text_area(key="instruction").set_value("画表面温度").run()
             self.assertFalse(app.get("plotly_chart"))
             self.assertNotIn("confirm", [button.key for button in app.button])
 

@@ -52,7 +52,7 @@ controls, data = st.columns([5, 6], gap="large")
 
 with controls:
     st.subheader("用一句话绘图")
-    instruction = st.text_input(
+    instruction = st.text_area(
         "绘图指令",
         value="用折线图对比前 30 分钟的表面温度和核心温度，横轴用分钟，温度用摄氏度。",
         key="instruction",
