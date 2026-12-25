@@ -20,6 +20,16 @@ python -m venv .venv
 
 在侧栏填写服务商的 Base URL 和 API Key，点击 获取模型列表 后选择模型。服务需要支持 OpenAI 兼容的 GET /models 和 POST /chat/completions 接口。
 
+默认 Base URL 已填 DeepSeek，也可改成任意 OpenAI 兼容服务。
+
+DeepSeek 示例：
+
+~~~text
+Base URL: https://api.deepseek.com/v1
+API Key: 你的 DeepSeek API Key
+模型: deepseek-chat
+~~~
+
 本地 Ollama 示例：
 
 ~~~text
@@ -30,7 +40,7 @@ API Key: 留空
 
 ## 使用
 
-1. 默认使用 data/thermal_cycle.csv；也可以在侧栏点击 导入 CSV 换成自己的 UTF-8 表格。
+1. 默认使用 data/thermal_cycle.csv；也可以在侧栏点击 导入 CSV 换成自己的 UTF-8 表格。data/ 下还带一份 data/climate_daily.csv，包含中文表头、日期横轴、湿度温度与备注文本，可用于试用导入。
 2. 输入绘图指令并点击 解析指令。
 3. 核对确认卡里的 CSV 列、显示名称、原始单位、显示单位和横轴范围。
 4. 点击 确认并绘图。
@@ -46,10 +56,10 @@ CSV 要求：首行为表头，列名不重复也不为空，至少两行数据�
 用折线图对比前 30 分钟的表面温度和核心温度，横轴用分钟，温度用摄氏度。
 ~~~
 
-换成任意表头的 CSV 也可以直接描述，例如导入含 recorded_on、indoor_humidity_pct、outdoor_humidity_pct 的湿度表格后：
+换成任意表头的 CSV 也可以直接描述，例如导入 data/climate_daily.csv（含 记录日期、室内湿度(%)、室外湿度(%) 等列）后：
 
 ~~~text
-按记录日期用折线图对比室内和室外湿度，从 2026-12-01 到 2026-12-02。
+按记录日期用折线图对比室内和室外湿度，从 2026-12-05 到 2026-12-15。
 ~~~
 
 确认卡会显示实际命中的数据行，范围包含两端。

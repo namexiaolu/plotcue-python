@@ -89,6 +89,7 @@ class AppTests(unittest.TestCase):
             app = AppTest.from_file(str(APP), default_timeout=15).run()
             self.assertTrue(app.button(key="parse").disabled)
             self.assertFalse(app.get("plotly_chart"))
+            self.assertEqual(app.text_input(key="api_base_url").value, "https://api.deepseek.com/v1")
 
             app.text_input(key="api_base_url").set_value("https://provider.example/v1")
             app.text_input(key="api_key").set_value("test-credential")

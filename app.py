@@ -87,10 +87,10 @@ with st.sidebar:
 
     st.header("模型连接")
     base_url = st.text_input(
-        "Base URL", value="http://127.0.0.1:11434/v1", key="api_base_url", on_change=_clear_connection
+        "Base URL", value="https://api.deepseek.com/v1", key="api_base_url", on_change=_clear_connection
     )
     api_key = st.text_input("API Key", type="password", key="api_key", on_change=_clear_connection)
-    st.caption("本地模型服务无需鉴权时，API Key 可以留空。")
+    st.caption("DeepSeek 等服务需要填写 API Key；本地 Ollama 等无需鉴权的服务可留空。")
 
     if st.button("获取模型列表", key="load_models"):
         _clear_connection()
