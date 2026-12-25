@@ -98,10 +98,10 @@ def _targets(
     client: OpenAI, model: str, instruction: str, data: Dataset
 ) -> list[tuple[str, list[tuple[str, str]]]]:
     numeric = [column for column in data.columns if data.is_numeric(column)]
-    prompt = f"""只输出一个 JSON 对象。列出用户指令中提到的每个测量对象，以及它在 CSV 中可能对应的所有数值列，并给每列一个简短中文名称。
+    prompt = f"""只输出一个 JSON 对象。列出用户指令中要绘制成曲线的每个测量对象（纵轴），以及它在 CSV 中可能对应的所有数值列，并给每列一个简短中文名称。
 格式：{{"targets":[{{"term":"指令里的对象","columns":[{{"name":"真实列名","label":"中文名称"}}]}}]}}
 CSV 的数值列：{", ".join(numeric) or "（无）"}。
-只使用这些真实列名。指令明确要求对比多个对象时，把每个对象单独列为一个 target，每个 target 只给它对应的列。"""
+只使用这些真实列名。不要列出“前 30 分钟”“从某日到某日”这类横轴或时间条件，它们不是测量对象。指令明确要求对比多个对象时，把每个对象单独列为一个 target，每个 target 只给它对应的列。"""
     try:
         result = _chat(client, model, prompt, instruction)
     except ModelError:
