@@ -4,17 +4,38 @@ from pathlib import Path
 import streamlit as st
 
 from model_client import ModelError, list_models, propose_plot
-from plotting import CHART_NAMES, COLUMNS, CSV_PATH, convert, export_csv, make_chart, read_csv, read_csv_bytes, validate_plan
+from plotting import (
+    CHART_NAMES,
+    COLUMNS,
+    CSV_PATH,
+    clarification_for,
+    convert,
+    export_csv,
+    make_chart,
+    read_csv,
+    read_csv_bytes,
+    validate_plan,
+)
 
 
 def _clear_plot() -> None:
     st.session_state.pop("plot_plan", None)
     st.session_state.pop("plot_confirmed", None)
+    st.session_state.pop("clarification", None)
 
 
 def _clear_connection() -> None:
     st.session_state.pop("model_ids", None)
     st.session_state.pop("model_id", None)
+    _clear_plot()
+
+
+def _apply_clarification() -> None:
+    choice = st.session_state.get("clarification_choice", "核心温度")
+    selected = "表面温度" if choice == "表面温度" else "核心温度" if choice == "核心温度" else "表面温度和核心温度"
+    instruction = st.session_state.get("instruction", "")
+    st.session_state.instruction = f"{instruction.rstrip('。')}，选择{selected}。"
+    st.session_state.pop("clarification_choice", None)
     _clear_plot()
 
 
@@ -84,15 +105,30 @@ with controls:
     )
     if st.button("解析指令", type="primary", disabled=not (model and instruction.strip()), key="parse"):
         _clear_plot()
-        try:
-            with st.spinner("模型正在解析绘图指令…"):
-                proposal = propose_plot(base_url, api_key, model, instruction.strip(), time_bounds)
-                st.session_state.plot_plan = validate_plan(proposal, samples)
-        except ValueError as error:
-            st.error(str(error))
+        clarification = clarification_for(instruction)
+        if clarification:
+            st.session_state.clarification = clarification
+        else:
+            try:
+                with st.spinner("模型正在解析绘图指令…"):
+                    proposal = propose_plot(base_url, api_key, model, instruction.strip(), time_bounds)
+                    st.session_state.plot_plan = validate_plan(proposal, samples)
+            except ValueError as error:
+                st.error(str(error))
 
     if not model:
         st.caption("在左侧获取模型列表并选择对话模型。")
+
+    if clarification := st.session_state.get("clarification"):
+        with st.container(border=True):
+            st.warning(clarification)
+            choice = st.radio(
+                "测量列",
+                ["表面温度", "核心温度", "两者对比"],
+                key="clarification_choice",
+                horizontal=True,
+            )
+            st.button("补全指令", key="apply_clarification", on_click=_apply_clarification)
 
     plan = st.session_state.get("plot_plan")
     if plan is not None:

@@ -18,6 +18,7 @@ DISPLAY_UNITS = {"s": ("min", "s", "h"), "°C": ("°C", "K", "°F"), "W": ("W", 
 SECONDS_PER_UNIT = {"s": 1, "min": 60, "h": 3600}
 CHART_NAMES = {"line": "折线图", "scatter": "散点图"}
 COLORS = {"time_s": "#52647F", "surface_C": "#CE621B", "core_C": "#2155B7", "power_W": "#138071"}
+AMBIGUOUS_TEMPERATURE_MESSAGE = "“温度”对应表面温度和核心温度两个测点，请选择要绘制的测量列。"
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,16 @@ class PlotPlan:
     start_s: float
     end_s: float
     samples: tuple[dict[str, float], ...]
+
+
+def clarification_for(instruction: str) -> str | None:
+    normalized = instruction.casefold()
+    mentions_temperature = "温度" in normalized or "temperature" in normalized
+    mentions_surface = "表面" in normalized or "surface_c" in normalized
+    mentions_core = "核心" in normalized or "core_c" in normalized
+    if mentions_temperature and not mentions_surface and not mentions_core:
+        return AMBIGUOUS_TEMPERATURE_MESSAGE
+    return None
 
 
 def _read_csv(source: io.TextIOBase, source_name: str) -> tuple[dict[str, float], ...]:

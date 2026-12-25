@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plotting import convert, export_csv, make_chart, read_csv, read_csv_bytes, validate_plan
+from plotting import clarification_for, convert, export_csv, make_chart, read_csv, read_csv_bytes, validate_plan
 
 
 SAMPLES = read_csv()
@@ -17,6 +17,11 @@ PROPOSAL = {
 
 
 class PlottingTests(unittest.TestCase):
+    def test_generic_temperature_instruction_requires_a_measurement_choice(self):
+        self.assertIsNotNone(clarification_for("画前 30 分钟的温度变化"))
+        self.assertIsNone(clarification_for("画前 30 分钟的表面温度变化"))
+        self.assertIsNone(clarification_for("画前 30 分钟的 core_C"))
+
     def test_csv_fixture_and_inclusive_interval(self):
         self.assertEqual(len(SAMPLES), 61)
         plan = validate_plan(PROPOSAL, SAMPLES)

@@ -20,6 +20,25 @@ PROPOSAL = {
 
 
 class AppTests(unittest.TestCase):
+    def test_ambiguous_temperature_requests_choice_before_model(self):
+        with patch("model_client.list_models", return_value=["model-a"]), patch(
+            "model_client.propose_plot", return_value=PROPOSAL
+        ) as propose:
+            app = AppTest.from_file(str(APP), default_timeout=15).run()
+            app.button(key="load_models").click().run()
+            app.selectbox(key="model_id").select("model-a").run()
+            app.text_area(key="instruction").set_value("画前 30 分钟的温度变化")
+            app.button(key="parse").click().run()
+            self.assertIn("表面温度和核心温度", app.warning[0].value)
+            self.assertEqual(app.radio(key="clarification_choice").options, ["表面温度", "核心温度", "两者对比"])
+            self.assertFalse(app.get("plotly_chart"))
+            propose.assert_not_called()
+
+            app.radio(key="clarification_choice").set_value("核心温度").run()
+            app.button(key="apply_clarification").click().run()
+            self.assertIn("核心温度", app.text_area(key="instruction").value)
+            self.assertNotIn("clarification_choice", [widget.key for widget in app.radio])
+
     def test_imported_csv_is_used_and_can_be_exported(self):
         with patch("model_client.list_models", return_value=["model-a"]):
             app = AppTest.from_file(str(APP), default_timeout=15).run()
