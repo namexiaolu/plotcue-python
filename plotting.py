@@ -8,17 +8,26 @@ import plotly.graph_objects as go
 
 
 CSV_PATH = Path(__file__).parent / "data" / "thermal_cycle.csv"
-COLUMNS = {
-    "time_s": ("时间", "s"),
-    "surface_C": ("表面温度", "°C"),
-    "core_C": ("核心温度", "°C"),
-    "power_W": ("加热功率", "W"),
-}
-DISPLAY_UNITS = {"s": ("min", "s", "h"), "°C": ("°C", "K", "°F"), "W": ("W", "kW")}
-SECONDS_PER_UNIT = {"s": 1, "min": 60, "h": 3600}
 CHART_NAMES = {"line": "折线图", "scatter": "散点图"}
-COLORS = {"time_s": "#52647F", "surface_C": "#CE621B", "core_C": "#2155B7", "power_W": "#138071"}
-AMBIGUOUS_TEMPERATURE_MESSAGE = "“温度”对应表面温度和核心温度两个测点，请选择要绘制的测量列。"
+UNIT_GROUPS = (
+    ("s", "min", "h"),
+    ("°C", "K", "°F"),
+    ("W", "kW"),
+)
+PALETTE = ("#CE621B", "#2155B7", "#138071", "#52647F", "#8B4A9B", "#B23A48")
+PLAN_FIELDS = {"chart", "x", "y", "labels", "source_units", "display_units", "range"}
+
+
+@dataclass(frozen=True)
+class Dataset:
+    columns: tuple[str, ...]
+    rows: tuple[dict[str, float | str], ...]
+
+    def is_numeric(self, column: str) -> bool:
+        return all(isinstance(row[column], float) for row in self.rows)
+
+    def preview(self, count: int = 3) -> tuple[dict[str, float | str], ...]:
+        return self.rows[:count]
 
 
 @dataclass(frozen=True)
@@ -26,55 +35,52 @@ class PlotPlan:
     chart: str
     x: str
     y: tuple[str, ...]
-    x_unit: str
-    y_unit: str
-    start_s: float
-    end_s: float
-    samples: tuple[dict[str, float], ...]
+    labels: dict[str, str]
+    source_units: dict[str, str]
+    display_units: dict[str, str]
+    start: float | str | None
+    end: float | str | None
+    rows: tuple[dict[str, float | str], ...]
 
 
-def clarification_for(instruction: str) -> str | None:
-    normalized = instruction.casefold()
-    mentions_temperature = "温度" in normalized or "temperature" in normalized
-    mentions_surface = "表面" in normalized or "surface_c" in normalized
-    mentions_core = "核心" in normalized or "core_c" in normalized
-    if mentions_temperature and not mentions_surface and not mentions_core:
-        return AMBIGUOUS_TEMPERATURE_MESSAGE
-    return None
+@dataclass(frozen=True)
+class Clarification:
+    question: str
+    options: tuple[tuple[str, tuple[str, ...]], ...]
 
 
-def _read_csv(source: io.TextIOBase, source_name: str) -> tuple[dict[str, float], ...]:
+def _parse_cell(raw: str, source_name: str, line: int, column: str) -> float | str:
+    text = raw.strip()
+    if not text:
+        raise ValueError(f"{source_name} 第 {line} 行的 {column} 列为空。")
+    try:
+        value = float(text)
+    except ValueError:
+        return text
+    if not isfinite(value):
+        raise ValueError(f"{source_name} 第 {line} 行的 {column} 列不是有限数值。")
+    return value
+
+
+def _read_csv(source: io.TextIOBase, source_name: str) -> Dataset:
     reader = csv.DictReader(source)
     headers = reader.fieldnames or []
-    if len(headers) != len(COLUMNS) or set(headers) != set(COLUMNS):
-        raise ValueError(f"{source_name} 的列名与热循环数据定义不一致。")
+    if not headers or any(not header.strip() for header in headers) or len(set(headers)) != len(headers):
+        raise ValueError(f"{source_name} 的表头为空，或存在重复、空白列名。")
 
-    samples = []
-    previous_time = -1.0
+    rows = []
     for row in reader:
-        try:
-            if None in row:
-                raise ValueError
-            sample = {column: float(row[column]) for column in COLUMNS}
-        except (TypeError, ValueError) as error:
-            raise ValueError(f"{source_name} 第 {reader.line_num} 行的列数或数值有误。") from error
-        if (
-            not all(isfinite(value) for value in sample.values())
-            or sample["time_s"] < 0
-            or sample["time_s"] <= previous_time
-            or min(sample["surface_C"], sample["core_C"]) < -273.15
-            or sample["power_W"] < 0
-        ):
-            raise ValueError(f"{source_name} 第 {reader.line_num} 行不符合温度、功率或采样时间约束。")
-        samples.append(sample)
-        previous_time = sample["time_s"]
-
-    if len(samples) < 2:
-        raise ValueError(f"{source_name} 至少需要两个采样点。")
-    return tuple(samples)
+        if None in row or any(row[column] is None for column in headers):
+            raise ValueError(f"{source_name} 第 {reader.line_num} 行的列数与表头不一致。")
+        rows.append(
+            {column: _parse_cell(row[column], source_name, reader.line_num, column) for column in headers}
+        )
+    if len(rows) < 2:
+        raise ValueError(f"{source_name} 至少需要两行数据。")
+    return Dataset(tuple(headers), tuple(rows))
 
 
-def read_csv(path: Path = CSV_PATH) -> tuple[dict[str, float], ...]:
+def read_csv(path: Path = CSV_PATH) -> Dataset:
     try:
         content = path.read_bytes()
     except OSError as error:
@@ -82,7 +88,7 @@ def read_csv(path: Path = CSV_PATH) -> tuple[dict[str, float], ...]:
     return read_csv_bytes(content, path.name)
 
 
-def read_csv_bytes(content: bytes, source_name: str = "CSV 文件") -> tuple[dict[str, float], ...]:
+def read_csv_bytes(content: bytes, source_name: str = "CSV 文件") -> Dataset:
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as error:
@@ -90,127 +96,247 @@ def read_csv_bytes(content: bytes, source_name: str = "CSV 文件") -> tuple[dic
     return _read_csv(io.StringIO(text, newline=""), source_name)
 
 
-def export_csv(samples: tuple[dict[str, float], ...]) -> bytes:
+def export_csv(data: Dataset) -> bytes:
     output = io.StringIO(newline="")
-    writer = csv.DictWriter(output, fieldnames=COLUMNS, lineterminator="\n")
+    writer = csv.DictWriter(output, fieldnames=data.columns, lineterminator="\n")
     writer.writeheader()
-    writer.writerows({column: row[column] for column in COLUMNS} for row in samples)
+    for row in data.rows:
+        writer.writerow({column: row[column] for column in data.columns})
     return output.getvalue().encode("utf-8")
 
 
-def _seconds(bound: object) -> float:
-    if not isinstance(bound, list) or len(bound) != 2:
-        raise ValueError("时间端点或时长应写明数值和单位。")
-    amount, unit = bound
-    if type(amount) not in (int, float) or not 0 <= amount < float("inf"):
-        raise ValueError("时间端点和时长必须是有限的非负数值。")
-    if not isinstance(unit, str) or unit not in SECONDS_PER_UNIT:
-        raise ValueError("时间范围支持秒、分钟和小时。")
-    return amount * SECONDS_PER_UNIT[unit]
+def _unit_group(unit: str) -> tuple[str, ...] | None:
+    return next((group for group in UNIT_GROUPS if unit in group), None)
 
 
-def _time_interval(window: object, first: float, last: float) -> tuple[float, float]:
-    if window is None:
-        return first, last
-    invalid_bounds = f"时间范围必须在 CSV 的 {first:g}–{last:g} 秒内。"
-    if not isinstance(window, dict) or not window:
-        raise ValueError("模型返回的时间范围格式有误，请核对原句后重新解析。")
-    if window.keys() <= {"start", "end"}:
-        lower, upper = window.get("start"), window.get("end")
-        start = first if lower is None else _seconds(lower)
-        end = last if upper is None else _seconds(upper)
-        if not (first <= start <= last and first <= end <= last):
-            raise ValueError(invalid_bounds)
-        if start > end:
-            raise ValueError("起始时间不能晚于结束时间。")
-        return start, end
-    if window.keys() in ({"first"}, {"last"}):
-        edge, bound = next(iter(window.items()))
-        length = _seconds(bound)
-        if length > last - first:
-            raise ValueError(invalid_bounds)
-        return (first, first + length) if edge == "first" else (last - length, last)
-    raise ValueError("模型返回的时间范围格式有误，请核对原句后重新解析。")
+def can_convert(source: str, target: str) -> bool:
+    if source == target:
+        return True
+    group = _unit_group(source)
+    return group is not None and target in group
 
 
-def validate_plan(proposal: object, samples: tuple[dict[str, float], ...]) -> PlotPlan:
+def convert(value: float, source: str, target: str) -> float:
+    if source == target:
+        return value
+    if not can_convert(source, target):
+        raise ValueError(f"不支持从 {source or '无单位'} 换算到 {target or '无单位'}。")
+    if source in ("s", "min", "h"):
+        return value * {"s": 1, "min": 60, "h": 3600}[source] / {"s": 1, "min": 60, "h": 3600}[target]
+    if source in ("°C", "K", "°F"):
+        celsius = value - 273.15 if source == "K" else (value - 32) / 1.8 if source == "°F" else value
+        return celsius + 273.15 if target == "K" else celsius * 1.8 + 32 if target == "°F" else celsius
+    return value * {"W": 1, "kW": 1000}[source] / {"W": 1, "kW": 1000}[target]
+
+
+def _labels(value: object, columns: tuple[str, ...]) -> dict[str, str]:
+    if not isinstance(value, dict) or set(value) != set(columns):
+        raise ValueError("模型返回的显示名称与所选列不一致，请重新解析。")
+    labels = {}
+    for column in columns:
+        label = value[column]
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError("每个所选列都需要非空显示名称。")
+        labels[column] = label.strip()
+    return labels
+
+
+def _units(value: object, columns: tuple[str, ...]) -> dict[str, str | None]:
+    if not isinstance(value, dict) or set(value) != set(columns):
+        raise ValueError("模型返回的单位字段与所选列不一致，请重新解析。")
+    units = {}
+    for column in columns:
+        unit = value[column]
+        if unit is not None and not isinstance(unit, str):
+            raise ValueError("单位必须是文本；没有单位时请留空字符串。")
+        units[column] = None if unit is None else unit.strip()
+    return units
+
+
+def _plan_units(
+    proposal: dict, columns: tuple[str, ...]
+) -> tuple[dict[str, str], dict[str, str]]:
+    source = _units(proposal["source_units"], columns)
+    if any(unit is None for unit in source.values()):
+        raise ValueError("原始单位必须是文本；没有单位时请留空字符串。")
+    raw_display = _units(proposal["display_units"], columns)
+    display = {}
+    for column in columns:
+        unit = source[column] if raw_display[column] is None else raw_display[column]
+        if not can_convert(source[column], unit):
+            raise ValueError(
+                f"不支持把 {column} 从 {source[column] or '无单位'} 换算为 {unit or '无单位'}。"
+            )
+        display[column] = unit
+    return source, display
+
+
+def _numeric_bound(bound: object, display_unit: str) -> float:
+    if type(bound) in (int, float):
+        if not isfinite(bound):
+            raise ValueError("范围端点必须是有限数字。")
+        return float(bound)
+    if isinstance(bound, list) and len(bound) == 2:
+        amount, unit = bound
+        if type(amount) not in (int, float) or not isfinite(amount):
+            raise ValueError("范围端点的数值必须是有限数字，例如 [30, \"min\"]。")
+        if not isinstance(unit, str) or not unit.strip():
+            raise ValueError("范围端点必须写明单位，例如 [30, \"min\"]。")
+        unit = unit.strip()
+        if not can_convert(unit, display_unit):
+            raise ValueError(f"范围单位 {unit} 与横轴显示单位 {display_unit or '无单位'} 不兼容。")
+        return convert(float(amount), unit, display_unit)
+    raise ValueError("数值横轴的范围端点应是数字，或 [数字, 单位]。")
+
+
+def _range_bounds(value: object, numeric: bool, display_unit: str) -> tuple[object, object]:
+    if not isinstance(value, dict) or not value or not set(value) <= {"start", "end"}:
+        raise ValueError("范围应为 null 或只含 start、end 的对象。")
+    bounds = []
+    for key in ("start", "end"):
+        bound = value.get(key)
+        if bound is None:
+            bounds.append(None)
+            continue
+        if numeric:
+            bounds.append(_numeric_bound(bound, display_unit))
+        else:
+            if not isinstance(bound, str) or not bound.strip():
+                raise ValueError("文本横轴的范围端点必须是非空文本。")
+            bounds.append(bound.strip())
+    if bounds[0] is None and bounds[1] is None:
+        raise ValueError("范围需要至少填写 start 或 end。")
+    if bounds[0] is not None and bounds[1] is not None and bounds[0] > bounds[1]:
+        raise ValueError("范围起点不能晚于终点。")
+    return bounds[0], bounds[1]
+
+
+def validate_plan(proposal: object, data: Dataset) -> PlotPlan:
     if proposal is None:
-        raise ValueError("模型未生成可用的绘图参数。请核对原句里的数据列、单位和时间描述。")
-    if not isinstance(proposal, dict) or set(proposal) != {"chart", "x", "y", "x_unit", "y_unit", "time_range"}:
+        raise ValueError("模型未生成可用的绘图参数。请核对原句里的数据列、单位和范围描述。")
+    if not isinstance(proposal, dict) or set(proposal) != PLAN_FIELDS:
         raise ValueError("模型返回的绘图参数格式不完整，请重新解析。")
 
     chart, x, y = proposal["chart"], proposal["x"], proposal["y"]
-    if chart not in ("line", "scatter"):
+    if chart not in CHART_NAMES:
         raise ValueError("支持折线图和散点图，请修改原句。")
-    if not isinstance(x, str) or x not in COLUMNS or (chart == "line" and x != "time_s"):
-        raise ValueError("横轴必须是 CSV 中的数据列，折线图的横轴应为时间。")
+    if not isinstance(x, str) or x not in data.columns:
+        raise ValueError(f"横轴必须是 CSV 中存在的列：{'、'.join(data.columns)}。")
     if isinstance(y, str):
         y = [y]
     if (
         not isinstance(y, list)
         or not y
-        or any(not isinstance(column, str) or column not in COLUMNS or column == x for column in y)
+        or any(
+            not isinstance(column, str) or column not in data.columns or column == x
+            for column in y
+        )
         or len(set(y)) != len(y)
     ):
-        raise ValueError("纵轴需要使用 CSV 中存在的不同数据列，且不能与横轴重复。")
+        raise ValueError("纵轴需要使用 CSV 中存在的不同列，且不能与横轴重复。")
+    y = tuple(y)
+    if any(not data.is_numeric(column) for column in y):
+        raise ValueError(f"纵轴列必须全部是数值列：{'、'.join(y)}。")
 
-    y_source_unit = COLUMNS[y[0]][1]
-    if any(COLUMNS[column][1] != y_source_unit for column in y):
-        raise ValueError("同一张图的纵轴只能使用同一量纲，例如同时绘制两列温度。")
+    selected = (x, *y)
+    labels = _labels(proposal["labels"], selected)
+    source_units, display_units = _plan_units(proposal, selected)
+    if len({display_units[column] for column in y}) > 1:
+        raise ValueError("同一张图的纵轴只能使用同一显示单位。")
 
-    x_choices = DISPLAY_UNITS[COLUMNS[x][1]]
-    y_choices = DISPLAY_UNITS[y_source_unit]
-    x_unit = x_choices[0] if proposal["x_unit"] is None else proposal["x_unit"]
-    y_unit = y_choices[0] if proposal["y_unit"] is None else proposal["y_unit"]
-    if x_unit not in x_choices or y_unit not in y_choices:
-        raise ValueError(f"单位与数据列不匹配。横轴支持 {'、'.join(x_choices)}，纵轴支持 {'、'.join(y_choices)}。")
+    x_numeric = data.is_numeric(x)
+    if not x_numeric and not all(isinstance(row[x], str) for row in data.rows):
+        raise ValueError("横轴列不能混有数值和文本。")
+    start, end = (
+        (None, None)
+        if proposal["range"] is None
+        else _range_bounds(proposal["range"], x_numeric, display_units[x])
+    )
 
-    first, last = samples[0]["time_s"], samples[-1]["time_s"]
-    start, end = _time_interval(proposal["time_range"], first, last)
+    rows = []
+    for row in data.rows:
+        value = convert(row[x], source_units[x], display_units[x]) if x_numeric else row[x]
+        if (start is None or value >= start) and (end is None or value <= end):
+            rows.append(row)
+    if not rows:
+        raise ValueError("所选范围内没有数据行。")
+    if chart == "line" and len(rows) < 2:
+        raise ValueError("所选范围内至少需要两行数据来绘制折线。")
+    return PlotPlan(chart, x, y, labels, source_units, display_units, start, end, tuple(rows))
 
-    selected = tuple(row for row in samples if start <= row["time_s"] <= end)
-    if chart == "line" and len(selected) < 2:
-        raise ValueError("所选时间范围内至少需要两个采样点来绘制折线。")
-    if not selected:
-        raise ValueError("所选时间范围内没有采样点。")
-    return PlotPlan(chart, x, tuple(y), x_unit, y_unit, start, end, selected)
 
+def validate_clarification(proposal: object, data: Dataset) -> Clarification:
+    if not isinstance(proposal, dict) or set(proposal) != {"question", "options"}:
+        raise ValueError("模型返回的追问格式有误，请重新解析。")
+    question = proposal["question"]
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("模型返回的追问缺少问题文本。")
+    options = proposal["options"]
+    if not isinstance(options, list) or len(options) < 2:
+        raise ValueError("追问至少需要两个候选选项。")
 
-def convert(value: float, unit: str) -> float:
-    if unit in SECONDS_PER_UNIT:
-        return value / SECONDS_PER_UNIT[unit]
-    if unit == "K":
-        return value + 273.15
-    if unit == "°F":
-        return value * 1.8 + 32
-    if unit == "kW":
-        return value / 1000
-    return value
+    parsed = []
+    for option in options:
+        if not isinstance(option, dict) or set(option) != {"label", "y"}:
+            raise ValueError("追问选项格式有误，请重新解析。")
+        label, y = option["label"], option["y"]
+        if isinstance(y, str):
+            y = [y]
+        if (
+            not isinstance(label, str)
+            or not label.strip()
+            or not isinstance(y, list)
+            or not y
+            or len(set(y)) != len(y)
+            or any(
+                not isinstance(column, str) or column not in data.columns or not data.is_numeric(column)
+                for column in y
+            )
+        ):
+            raise ValueError("追问选项必须给出非空名称和 CSV 中存在的数值列。")
+        parsed.append((label.strip(), tuple(y)))
+    if len({label for label, _ in parsed}) != len(parsed):
+        raise ValueError("追问选项名称不能重复。")
+    return Clarification(question.strip(), tuple(parsed))
 
 
 def make_chart(plan: PlotPlan) -> go.Figure:
-    x_label = COLUMNS[plan.x][0]
-    x_values = [convert(row[plan.x], plan.x_unit) for row in plan.samples]
-    y_labels = [COLUMNS[column][0] for column in plan.y]
+    x_values = [
+        convert(row[plan.x], plan.source_units[plan.x], plan.display_units[plan.x])
+        if isinstance(row[plan.x], float)
+        else row[plan.x]
+        for row in plan.rows
+    ]
+    x_label = plan.labels[plan.x]
+    x_unit = plan.display_units[plan.x]
+    y_unit = plan.display_units[plan.y[0]]
+    y_labels = [plan.labels[column] for column in plan.y]
+    x_hover = f"%{{x:.4g}} {x_unit}".strip() if isinstance(x_values[0], float) else "%{x}"
+
     figure = go.Figure()
-    for column, label in zip(plan.y, y_labels):
+    for index, (column, label) in enumerate(zip(plan.y, y_labels)):
+        color = PALETTE[index % len(PALETTE)]
+        y_values = [
+            convert(row[column], plan.source_units[column], plan.display_units[column]) for row in plan.rows
+        ]
+        y_hover = f"%{{y:.4g}} {y_unit}".strip()
         figure.add_scatter(
             x=x_values,
-            y=[convert(row[column], plan.y_unit) for row in plan.samples],
+            y=y_values,
             name=label,
             mode="lines" if plan.chart == "line" else "markers",
-            line={"color": COLORS[column], "width": 2.5},
-            marker={"color": COLORS[column], "size": 7},
-            hovertemplate=f"{x_label} %{{x:.4g}} {plan.x_unit}<br>{label} %{{y:.4g}} {plan.y_unit}<extra></extra>",
+            line={"color": color, "width": 2.5},
+            marker={"color": color, "size": 7},
+            hovertemplate=f"{x_label} {x_hover}<br>{label} {y_hover}<extra></extra>",
         )
+
+    y_axis_title = " / ".join(y_labels) + (f"（{y_unit}）" if y_unit else "")
     figure.update_layout(
         title=f"{' / '.join(y_labels)}与{x_label}",
-        xaxis_title=f"{x_label}（{plan.x_unit}）",
-        yaxis_title=f"{' / '.join(y_labels)}（{plan.y_unit}）",
+        xaxis_title=f"{x_label}（{x_unit}）" if x_unit else x_label,
+        yaxis_title=y_axis_title,
         legend={"orientation": "h", "y": 1.05, "yanchor": "bottom"},
         margin={"l": 16, "r": 14, "t": 110, "b": 12},
         height=440,
     )
-    if plan.x == "time_s" and plan.start_s < plan.end_s:
-        figure.update_xaxes(range=[convert(plan.start_s, plan.x_unit), convert(plan.end_s, plan.x_unit)])
     return figure

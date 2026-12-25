@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 
 import streamlit as st
@@ -6,14 +7,12 @@ import streamlit as st
 from model_client import ModelError, list_models, propose_plot
 from plotting import (
     CHART_NAMES,
-    COLUMNS,
     CSV_PATH,
-    clarification_for,
-    convert,
     export_csv,
     make_chart,
     read_csv,
     read_csv_bytes,
+    validate_clarification,
     validate_plan,
 )
 
@@ -31,12 +30,33 @@ def _clear_connection() -> None:
 
 
 def _apply_clarification() -> None:
-    choice = st.session_state.get("clarification_choice", "核心温度")
-    selected = "表面温度" if choice == "表面温度" else "核心温度" if choice == "核心温度" else "表面温度和核心温度"
+    clarification = st.session_state.get("clarification")
+    choice = st.session_state.get("clarification_choice")
+    if clarification is None or choice is None:
+        return
+    selected = next((columns for label, columns in clarification.options if label == choice), None)
+    if selected is None:
+        return
     instruction = st.session_state.get("instruction", "")
-    st.session_state.instruction = f"{instruction.rstrip('。')}，选择{selected}。"
+    st.session_state.instruction = (
+        f"{instruction.rstrip('。')}。补充选择 CSV 列 {json.dumps(list(selected), ensure_ascii=False)}。"
+    )
     st.session_state.pop("clarification_choice", None)
     _clear_plot()
+
+
+def _range_text(plan) -> str:
+    if (plan.start, plan.end) == (None, None):
+        return "全部数据"
+    start = f"{plan.start:g}" if isinstance(plan.start, float) else plan.start
+    end = f"{plan.end:g}" if isinstance(plan.end, float) else plan.end
+    if start is not None and end is not None:
+        text = f"{start}–{end}"
+    elif start is not None:
+        text = f"≥ {start}"
+    else:
+        text = f"≤ {end}"
+    return f"{text} {plan.display_units[plan.x]}".strip()
 
 
 st.set_page_config(page_title="PlotCue · 科研绘图助手", layout="wide")
@@ -46,7 +66,7 @@ with st.sidebar:
     uploaded_csv = st.file_uploader("导入 CSV", type=["csv"], key="csv_upload")
     if uploaded_csv is None:
         if st.session_state.pop("csv_signature", None) is not None:
-            st.session_state.pop("csv_samples", None)
+            st.session_state.pop("csv_dataset", None)
             st.session_state.pop("csv_name", None)
             _clear_plot()
     else:
@@ -54,11 +74,15 @@ with st.sidebar:
         csv_signature = (uploaded_csv.name, hashlib.sha256(csv_content).hexdigest())
         if st.session_state.get("csv_signature") != csv_signature:
             try:
-                st.session_state.csv_samples = read_csv_bytes(csv_content, uploaded_csv.name)
+                st.session_state.csv_dataset = read_csv_bytes(csv_content, uploaded_csv.name)
                 st.session_state.csv_name = Path(uploaded_csv.name).name
                 st.session_state.csv_signature = csv_signature
                 _clear_plot()
             except ValueError as error:
+                st.session_state.pop("csv_dataset", None)
+                st.session_state.pop("csv_name", None)
+                st.session_state.pop("csv_signature", None)
+                _clear_plot()
                 st.error(str(error))
 
     st.header("模型连接")
@@ -83,17 +107,16 @@ with st.sidebar:
         )
 
 try:
-    samples = st.session_state.get("csv_samples") or read_csv()
+    data = st.session_state.get("csv_dataset") or read_csv()
 except (OSError, ValueError):
-    st.error("无法读取模拟 CSV。请确认 data/thermal_cycle.csv 存在，且数据格式与示例一致。")
+    st.error("无法读取默认 CSV。请确认 data/thermal_cycle.csv 存在，且是 UTF-8 编码的有效表格。")
     st.stop()
 
 data_name = st.session_state.get("csv_name", CSV_PATH.name)
 
-time_bounds = samples[0]["time_s"], samples[-1]["time_s"]
 st.title("PlotCue · 科研绘图助手")
-st.caption(f"CSV 数据 · {data_name} · 表面与核心温度、加热功率")
-controls, data = st.columns([5, 6], gap="large")
+st.caption(f"CSV 数据 · {data_name} · {len(data.columns)} 列 · {len(data.rows)} 行")
+controls, data_column = st.columns([5, 6], gap="large")
 
 with controls:
     st.subheader("用一句话绘图")
@@ -105,26 +128,25 @@ with controls:
     )
     if st.button("解析指令", type="primary", disabled=not (model and instruction.strip()), key="parse"):
         _clear_plot()
-        clarification = clarification_for(instruction)
-        if clarification:
-            st.session_state.clarification = clarification
-        else:
-            try:
-                with st.spinner("模型正在解析绘图指令…"):
-                    proposal = propose_plot(base_url, api_key, model, instruction.strip(), time_bounds)
-                    st.session_state.plot_plan = validate_plan(proposal, samples)
-            except ValueError as error:
-                st.error(str(error))
+        try:
+            with st.spinner("模型正在解析绘图指令…"):
+                proposal = propose_plot(base_url, api_key, model, instruction.strip(), data)
+                if isinstance(proposal, dict) and "question" in proposal:
+                    st.session_state.clarification = validate_clarification(proposal, data)
+                else:
+                    st.session_state.plot_plan = validate_plan(proposal, data)
+        except ValueError as error:
+            st.error(str(error))
 
     if not model:
         st.caption("在左侧获取模型列表并选择对话模型。")
 
     if clarification := st.session_state.get("clarification"):
         with st.container(border=True):
-            st.warning(clarification)
-            choice = st.radio(
-                "测量列",
-                ["表面温度", "核心温度", "两者对比"],
+            st.warning(clarification.question)
+            st.radio(
+                "候选列",
+                [label for label, _ in clarification.options],
                 key="clarification_choice",
                 horizontal=True,
             )
@@ -135,19 +157,20 @@ with controls:
         with st.container(border=True):
             st.subheader("确认绘图参数")
             st.caption(f"图表类型 · {CHART_NAMES[plan.chart]}")
-            columns = [("横轴", plan.x, plan.x_unit)]
-            columns.extend(("纵轴", column, plan.y_unit) for column in plan.y)
-            details = ["| 轴 | CSV 列 | 原始单位 | 显示单位 |", "| --- | --- | --- | --- |"]
-            for axis, column, unit in columns:
-                label, original = COLUMNS[column]
-                details.append(f"| {axis} | `{column}` · {label} | {original} | {unit} |")
+            columns = [("横轴", plan.x), *[("纵轴", column) for column in plan.y]]
+            details = [
+                "| 轴 | CSV 列 | 显示名称 | 原始单位 | 显示单位 |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+            for axis, column in columns:
+                details.append(
+                    f"| {axis} | `{column}` | {plan.labels[column]} "
+                    f"| {plan.source_units[column] or '—'} | {plan.display_units[column] or '—'} |"
+                )
             st.markdown("\n".join(details))
 
-            time_unit = plan.x_unit if plan.x == "time_s" else "min"
-            start = convert(plan.start_s, time_unit)
-            end = convert(plan.end_s, time_unit)
             st.markdown(
-                f"时间范围 **{start:g}–{end:g} {time_unit}** · 命中 **{len(plan.samples)} / {len(samples)}** 行（含两端）"
+                f"横轴范围 **{_range_text(plan)}** · 命中 **{len(plan.rows)} / {len(data.rows)}** 行（含两端）"
             )
 
             if st.session_state.get("plot_confirmed"):
@@ -158,16 +181,15 @@ with controls:
             else:
                 st.caption("需要调整时，修改原句并重新解析。")
 
-with data:
+with data_column:
     confirmed = plan is not None and st.session_state.get("plot_confirmed")
     if confirmed:
         st.subheader("绘图结果")
         st.plotly_chart(make_chart(plan), width="stretch", config={"displaylogo": False})
 
     with st.expander(f"数据 CSV · {data_name}", expanded=not confirmed):
-        low, high = (convert(bound, "min") for bound in time_bounds)
-        st.caption(f"{data_name} · {len(samples)} 行 · {low:g}–{high:g} min")
-        st.dataframe(samples, width="stretch", height=290, hide_index=True)
+        st.caption(f"{data_name} · {len(data.rows)} 行 · {len(data.columns)} 列")
+        st.dataframe(data.rows, width="stretch", height=290, hide_index=True)
         st.download_button(
-            "导出 CSV", export_csv(samples), file_name=data_name, mime="text/csv", on_click="ignore", key="download_csv"
+            "导出 CSV", export_csv(data), file_name=data_name, mime="text/csv", on_click="ignore", key="download_csv"
         )
