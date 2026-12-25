@@ -1,4 +1,5 @@
 import csv
+import io
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
@@ -31,36 +32,59 @@ class PlotPlan:
     samples: tuple[dict[str, float], ...]
 
 
-def read_csv(path: Path = CSV_PATH) -> tuple[dict[str, float], ...]:
-    with path.open(encoding="utf-8-sig", newline="") as source:
-        reader = csv.DictReader(source)
-        headers = reader.fieldnames or []
-        if len(headers) != len(COLUMNS) or set(headers) != set(COLUMNS):
-            raise ValueError("模拟 CSV 的列名与热循环数据定义不一致。")
+def _read_csv(source: io.TextIOBase, source_name: str) -> tuple[dict[str, float], ...]:
+    reader = csv.DictReader(source)
+    headers = reader.fieldnames or []
+    if len(headers) != len(COLUMNS) or set(headers) != set(COLUMNS):
+        raise ValueError(f"{source_name} 的列名与热循环数据定义不一致。")
 
-        samples = []
-        previous_time = -1.0
-        for row in reader:
-            try:
-                if None in row:
-                    raise ValueError
-                sample = {column: float(row[column]) for column in COLUMNS}
-            except (TypeError, ValueError) as error:
-                raise ValueError(f"模拟 CSV 第 {reader.line_num} 行的列数或数值有误。") from error
-            if (
-                not all(isfinite(value) for value in sample.values())
-                or sample["time_s"] < 0
-                or sample["time_s"] <= previous_time
-                or min(sample["surface_C"], sample["core_C"]) < -273.15
-                or sample["power_W"] < 0
-            ):
-                raise ValueError(f"模拟 CSV 第 {reader.line_num} 行不符合温度、功率或采样时间约束。")
-            samples.append(sample)
-            previous_time = sample["time_s"]
+    samples = []
+    previous_time = -1.0
+    for row in reader:
+        try:
+            if None in row:
+                raise ValueError
+            sample = {column: float(row[column]) for column in COLUMNS}
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"{source_name} 第 {reader.line_num} 行的列数或数值有误。") from error
+        if (
+            not all(isfinite(value) for value in sample.values())
+            or sample["time_s"] < 0
+            or sample["time_s"] <= previous_time
+            or min(sample["surface_C"], sample["core_C"]) < -273.15
+            or sample["power_W"] < 0
+        ):
+            raise ValueError(f"{source_name} 第 {reader.line_num} 行不符合温度、功率或采样时间约束。")
+        samples.append(sample)
+        previous_time = sample["time_s"]
 
     if len(samples) < 2:
-        raise ValueError("模拟 CSV 至少需要两个采样点。")
+        raise ValueError(f"{source_name} 至少需要两个采样点。")
     return tuple(samples)
+
+
+def read_csv(path: Path = CSV_PATH) -> tuple[dict[str, float], ...]:
+    try:
+        content = path.read_bytes()
+    except OSError as error:
+        raise ValueError(f"无法读取 {path.name}。") from error
+    return read_csv_bytes(content, path.name)
+
+
+def read_csv_bytes(content: bytes, source_name: str = "CSV 文件") -> tuple[dict[str, float], ...]:
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{source_name} 必须使用 UTF-8 编码。") from error
+    return _read_csv(io.StringIO(text, newline=""), source_name)
+
+
+def export_csv(samples: tuple[dict[str, float], ...]) -> bytes:
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=COLUMNS, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows({column: row[column] for column in COLUMNS} for row in samples)
+    return output.getvalue().encode("utf-8")
 
 
 def _seconds(bound: object) -> float:

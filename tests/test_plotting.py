@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plotting import convert, make_chart, read_csv, validate_plan
+from plotting import convert, export_csv, make_chart, read_csv, read_csv_bytes, validate_plan
 
 
 SAMPLES = read_csv()
@@ -48,6 +48,19 @@ class PlottingTests(unittest.TestCase):
                     path.write_text(content, encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, message):
                         read_csv(path)
+
+    def test_import_and_export_csv_bytes(self):
+        content = b"\xef\xbb\xbftime_s,surface_C,core_C,power_W\r\n0,22.4,22.2,85\r\n60,35.56,22.33,85\r\n"
+        imported = read_csv_bytes(content, "uploaded.csv")
+        self.assertEqual(imported[1]["surface_C"], 35.56)
+        exported = export_csv(imported).decode("utf-8")
+        self.assertEqual(exported.splitlines(), [
+            "time_s,surface_C,core_C,power_W",
+            "0.0,22.4,22.2,85.0",
+            "60.0,35.56,22.33,85.0",
+        ])
+        with self.assertRaisesRegex(ValueError, "UTF-8"):
+            read_csv_bytes("不是 UTF-8".encode("gbk"), "uploaded.csv")
 
     def test_line_chart_applies_units_to_points_and_axis(self):
         plan = validate_plan({**PROPOSAL, "x_unit": "s", "y_unit": "K"}, SAMPLES)

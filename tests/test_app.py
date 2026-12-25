@@ -5,6 +5,7 @@ from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
 
 from model_client import ModelError
+from plotting import CSV_PATH
 
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -19,6 +20,17 @@ PROPOSAL = {
 
 
 class AppTests(unittest.TestCase):
+    def test_imported_csv_is_used_and_can_be_exported(self):
+        with patch("model_client.list_models", return_value=["model-a"]):
+            app = AppTest.from_file(str(APP), default_timeout=15).run()
+            imported = CSV_PATH.read_bytes().replace(b"3600,35.57,49.31,0", b"3600,35.57,49.31,12")
+            app.file_uploader(key="csv_upload").set_value(("experiment.csv", imported, "text/csv")).run()
+            self.assertIn("experiment.csv", "\n".join(element.value for element in app.caption))
+            self.assertEqual(len(app.dataframe), 1)
+            self.assertEqual(app.download_button(key="download_csv").label, "导出 CSV")
+            app.file_uploader(key="csv_upload").set_value(None).run()
+            self.assertIn("thermal_cycle.csv", "\n".join(element.value for element in app.caption))
+
     def test_connect_parse_confirm_and_invalidate(self):
         with patch("model_client.list_models", return_value=["model-a", "model-b"]) as models, patch(
             "model_client.propose_plot", return_value=PROPOSAL

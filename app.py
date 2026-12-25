@@ -1,7 +1,10 @@
+import hashlib
+from pathlib import Path
+
 import streamlit as st
 
 from model_client import ModelError, list_models, propose_plot
-from plotting import CHART_NAMES, COLUMNS, CSV_PATH, convert, make_chart, read_csv, validate_plan
+from plotting import CHART_NAMES, COLUMNS, CSV_PATH, convert, export_csv, make_chart, read_csv, read_csv_bytes, validate_plan
 
 
 def _clear_plot() -> None:
@@ -18,6 +21,25 @@ def _clear_connection() -> None:
 st.set_page_config(page_title="PlotCue · 科研绘图助手", layout="wide")
 
 with st.sidebar:
+    st.header("数据文件")
+    uploaded_csv = st.file_uploader("导入 CSV", type=["csv"], key="csv_upload")
+    if uploaded_csv is None:
+        if st.session_state.pop("csv_signature", None) is not None:
+            st.session_state.pop("csv_samples", None)
+            st.session_state.pop("csv_name", None)
+            _clear_plot()
+    else:
+        csv_content = uploaded_csv.getvalue()
+        csv_signature = (uploaded_csv.name, hashlib.sha256(csv_content).hexdigest())
+        if st.session_state.get("csv_signature") != csv_signature:
+            try:
+                st.session_state.csv_samples = read_csv_bytes(csv_content, uploaded_csv.name)
+                st.session_state.csv_name = Path(uploaded_csv.name).name
+                st.session_state.csv_signature = csv_signature
+                _clear_plot()
+            except ValueError as error:
+                st.error(str(error))
+
     st.header("模型连接")
     base_url = st.text_input(
         "Base URL", value="http://127.0.0.1:11434/v1", key="api_base_url", on_change=_clear_connection
@@ -40,14 +62,16 @@ with st.sidebar:
         )
 
 try:
-    samples = read_csv()
+    samples = st.session_state.get("csv_samples") or read_csv()
 except (OSError, ValueError):
     st.error("无法读取模拟 CSV。请确认 data/thermal_cycle.csv 存在，且数据格式与示例一致。")
     st.stop()
 
+data_name = st.session_state.get("csv_name", CSV_PATH.name)
+
 time_bounds = samples[0]["time_s"], samples[-1]["time_s"]
 st.title("PlotCue · 科研绘图助手")
-st.caption("模拟热循环实验 · 表面与核心温度、加热功率")
+st.caption(f"CSV 数据 · {data_name} · 表面与核心温度、加热功率")
 controls, data = st.columns([5, 6], gap="large")
 
 with controls:
@@ -104,10 +128,10 @@ with data:
         st.subheader("绘图结果")
         st.plotly_chart(make_chart(plan), width="stretch", config={"displaylogo": False})
 
-    with st.expander("模拟 CSV", expanded=not confirmed):
+    with st.expander(f"数据 CSV · {data_name}", expanded=not confirmed):
         low, high = (convert(bound, "min") for bound in time_bounds)
-        st.caption(f"{CSV_PATH.name} · {len(samples)} 行 · {low:g}–{high:g} min")
+        st.caption(f"{data_name} · {len(samples)} 行 · {low:g}–{high:g} min")
         st.dataframe(samples, width="stretch", height=290, hide_index=True)
         st.download_button(
-            "下载模拟 CSV", CSV_PATH.read_bytes(), file_name=CSV_PATH.name, mime="text/csv", on_click="ignore"
+            "导出 CSV", export_csv(samples), file_name=data_name, mime="text/csv", on_click="ignore", key="download_csv"
         )
