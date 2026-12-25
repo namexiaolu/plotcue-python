@@ -27,7 +27,7 @@ DeepSeek 示例：
 ~~~text
 Base URL: https://api.deepseek.com/v1
 API Key: 你的 DeepSeek API Key
-模型: deepseek-chat
+模型: deepseek-v4.1-flash-1214
 ~~~
 
 本地 Ollama 示例：
@@ -35,7 +35,7 @@ API Key: 你的 DeepSeek API Key
 ~~~text
 Base URL: http://127.0.0.1:11434/v1
 API Key: 留空
-模型: qwen3:4b-instruct
+模型: qwen3:4b
 ~~~
 
 ## 使用
@@ -63,6 +63,12 @@ CSV 要求：首行为表头，列名不重复也不为空，至少两行数据�
 ~~~
 
 确认卡会显示实际命中的数据行，范围包含两端。
+
+## 演示
+
+- 录屏：[examples/demo.mp4](examples/demo.mp4)
+- 确认卡截图：[examples/confirmation.png](examples/confirmation.png)
+- 绘图结果截图：[examples/result.png](examples/result.png)
 
 ## 测试
 
@@ -94,4 +100,4 @@ CSV 同时有表面温度 surface_C 和核心温度 core_C，所以“温度”�
 
 ## 许可
 
-本项目使用 MIT License。
+本项目采用 [MITNC-1.1（MIT + No Capture License）](https://github.com/the-shop/mitnc/tree/main)，许可证全文见 [LICENSE](LICENSE)。
